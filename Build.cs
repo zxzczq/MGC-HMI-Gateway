@@ -189,7 +189,7 @@ class Build
             for (int k = 0; k < Sep.Length; k++) if (D[i + k] != Sep[k]) { ok = false; break; }
             if (!ok) continue;
             int c = (D[i + 19] << 24) | (D[i + 20] << 16) | (D[i + 21] << 8) | D[i + 22];
-            if (c >= 1 && c <= 20 && D[i + 23] == 1 && D[i + 24] == 0 && D[i + 25] == 0 && D[i + 26] == 0) { hit = i; origCnt = c; break; }
+            if (c >= 1 && c <= 60 && D[i + 23] == 1 && D[i + 24] == 0 && D[i + 25] == 0 && D[i + 26] == 0) { hit = i; origCnt = c; break; }
         }
         if (hit < 0) throw new Exception("sep not found in 0x" + regStart.ToString("X"));
         int cntPos = hit + 19 + delta;
@@ -525,7 +525,7 @@ class Build
             }
             res = InsertPage(res, 0xD5B79D, 0xD5DDAF, recs, ref delta);
         }
-        // 014 gateway overview top-left
+        // 014 gateway overview top-left (inserted in front of original records so it stays on top)
         {
             var recs = new List<List<byte>>(); int s = 1, id = 1;
             string[] lab = { "电池总电压", "电池总电流", "设备状态", "BMS温度1", "BMS温度2", "BMS温度3", "BMS温度4", "1级故障代码", "2级故障代码" };
@@ -538,7 +538,7 @@ class Build
                 recs.Add(MakeText(lab[i], lx, y + 2, 118, 31.87, s++, id++));
                 recs.Add(MakeValue(lx + 124, y + 6, 72, 22, vr[i], s++));
             }
-            res = InsertPageEnd(res, 0xD5DDAF, 0xD6D275, recs, ref delta);
+            res = InsertPage(res, 0xD5DDAF, 0xD6D275, recs, ref delta);
         }
         return res;
     }
