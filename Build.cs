@@ -327,6 +327,247 @@ class Build
         return res;
     }
 
+    // gw8: keep original page design templates; 001 control params restored; 002 original gauge widgets kept untouched (addresses remapped);
+    // 003/006 keep template + add unified widgets; 004 keep template, drop old table, add fault widgets; 014 left clean.
+    static byte[] RemoveTable004(byte[] res)
+    {
+        byte[] pat = { 1, 0, 0, 0, 0x47, 0, 0, 0, 0x18, 0, 1, 0, 0x0F };
+        int pos = -1;
+        for (int i = 0xD50000; i + pat.Length < res.Length; i++)
+        {
+            if (res[i] != 1) continue;
+            bool ok = true;
+            for (int k = 0; k < pat.Length; k++) if (res[i + k] != pat[k]) { ok = false; break; }
+            if (ok) { if (pos >= 0) throw new Exception("table 0x47 not unique"); pos = i; }
+        }
+        if (pos < 0) throw new Exception("table 0x47 not found");
+        int delta = res.Length - D.Length;
+        int cntPos = 0xD58E74 + delta;
+        int endPos = 0xD5ADD5 + delta;
+        int recStart = cntPos + 4;
+        int rec2Start = pos - 9;
+        bool ok2 = res[recStart] == 1 && res[recStart + 4] == 0x39 && (res[rec2Start] == 1 || res[rec2Start] == 7);
+        Console.WriteLine("RemoveTable004 tag=0x" + pos.ToString("X") + " recStart=0x" + recStart.ToString("X") + " rec2Start=0x" + rec2Start.ToString("X") + " ok=" + ok2
+            + " b(recStart)=" + res[recStart].ToString("X2") + " b4=" + res[recStart + 4].ToString("X2") + " b(rec2)=" + res[rec2Start].ToString("X2"));
+        if (!ok2) { return res; }
+        var recs = new List<List<byte>>(); int s = 1, id = 1;
+        string[] lamp = { "设备状态", "1级故障", "2级故障", "充电过快", "充电过慢" };
+        string[] lr = { "18", "19", "20", "79", "80" };
+        for (int i = 0; i < 5; i++)
+        {
+            double y = 155 + i * 70;
+            recs.Add(MakeText(lamp[i], 90, y + 8, 140, 31.87, s++, id++));
+            recs.Add(MakeLamp(240, y, lr[i], s++, id++));
+        }
+        string[] lab2 = { "1级故障代码", "2级故障代码", "电池输出断路位码", "过温序号位码" };
+        string[] vr = { "19", "20", "77", "78" };
+        for (int i = 0; i < 4; i++)
+        {
+            double y = 165 + i * 82;
+            recs.Add(MakeText(lab2[i], 560, y + 4, 175, 31.87, s++, id++));
+            recs.Add(MakeValue(750, y + 6, 72, 22, vr[i], s++));
+        }
+        int total = 1 + recs.Count;
+        var ms = new MemoryStream();
+        ms.Write(res, 0, cntPos);
+        ms.WriteByte((byte)(total >> 24)); ms.WriteByte((byte)(total >> 16)); ms.WriteByte((byte)(total >> 8)); ms.WriteByte((byte)total);
+        ms.Write(res, recStart, rec2Start - recStart);
+        foreach (var r in recs) { var arr = r.ToArray(); ms.Write(arr, 0, arr.Length); }
+        ms.Write(res, endPos, res.Length - endPos);
+        byte[] outb = ms.ToArray();
+        Console.WriteLine("RemoveTable004 rebuilt 004: keptTemplate=" + (rec2Start - recStart) + " newRecs=" + recs.Count + " total=" + total);
+        return outb;
+    }
+
+    static byte[] AddPages8(byte[] res)
+    {
+        int delta = res.Length - D.Length;
+        // 001 参数阈值设置 -> 控制参数设定
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "系统功能", "开关输出全开", "开关输出1", "开关输出2", "开关输出3", "开关输出4", "阀门控制", "动作控制" };
+            string[] vr = { "0", "1", "2", "3", "4", "5", "9", "81" };
+            for (int i = 0; i < 8; i++)
+            {
+                int col = i / 4, row = i % 4;
+                double lx = (col == 0) ? 120 : 560;
+                double y = 150 + row * 84;
+                recs.Add(MakeText(lab[i], lx, y + 2, 150, 31.87, s++, id++));
+                recs.Add(MakeValue(lx + 160, y + 6, 72, 22, vr[i], s++));
+            }
+            res = InsertPage(res, 0xD4E3D3, 0xD4ED99, recs, ref delta);
+        }
+        // 003 报警汇总
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "设备状态", "1级故障", "2级故障", "充电过快", "充电过慢", "预留" };
+            string[] lr = { "18", "19", "20", "79", "80", "21" };
+            for (int i = 0; i < 6; i++)
+            {
+                double y = 150 + i * 66;
+                recs.Add(MakeText(lab[i], 90, y + 8, 140, 31.87, s++, id++));
+                recs.Add(MakeLamp(240, y, lr[i], s++, id++));
+            }
+            string[] lab2 = { "1级故障代码", "2级故障代码", "电池输出断路位码", "过温序号位码" };
+            string[] vr = { "19", "20", "77", "78" };
+            for (int i = 0; i < 4; i++)
+            {
+                double y = 160 + i * 78;
+                recs.Add(MakeText(lab2[i], 560, y + 4, 175, 31.87, s++, id++));
+                recs.Add(MakeValue(750, y + 6, 72, 22, vr[i], s++));
+            }
+            res = InsertPage(res, 0xD58277, 0xD58C37, recs, ref delta);
+        }
+        // 004: drop old table only
+        res = RemoveTable004(res);
+        delta = res.Length - D.Length;
+        // 006 实时数据列表
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "读取温度1", "读取温度2", "读取温度3", "读取温度4", "BMS温度1", "BMS温度2", "BMS温度3", "BMS温度4",
+                             "电池总电压", "电池总电流", "气体传感器1", "气体传感器2", "气体传感器3", "气体传感器4", "设备状态", "1级故障代码" };
+            string[] vr = { "10", "11", "12", "13", "14", "15", "16", "17", "22", "39", "56", "57", "58", "59", "18", "19" };
+            for (int i = 0; i < 16; i++)
+            {
+                int col = i / 8, row = i % 8;
+                double lx = (col == 0) ? 60 : 530;
+                double y = 118 + row * 55;
+                recs.Add(MakeText(lab[i], lx, y + 4, 170, 31.87, s++, id++));
+                recs.Add(MakeValue(lx + 180, y + 6, 72, 22, vr[i], s++));
+            }
+            res = InsertPage(res, 0xD5ADD5, 0xD5B79D, recs, ref delta);
+        }
+        return res;
+    }
+
+    // gw9: gw8 + 006 wider spacing, 007 title & ranges, 014 overview top-left, 016 4-column grouping, 002 extra BMS/gas value widgets
+    static byte[] AddPages9(byte[] res)
+    {
+        int delta = res.Length - D.Length;
+        // 001
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "系统功能", "开关输出全开", "开关输出1", "开关输出2", "开关输出3", "开关输出4", "阀门控制", "动作控制" };
+            string[] vr = { "0", "1", "2", "3", "4", "5", "9", "81" };
+            for (int i = 0; i < 8; i++)
+            {
+                int col = i / 4, row = i % 4;
+                double lx = (col == 0) ? 120 : 560;
+                double y = 150 + row * 84;
+                recs.Add(MakeText(lab[i], lx, y + 2, 150, 31.87, s++, id++));
+                recs.Add(MakeValue(lx + 160, y + 6, 72, 22, vr[i], s++));
+            }
+            res = InsertPage(res, 0xD4E3D3, 0xD4ED99, recs, ref delta);
+        }
+        // 002 extra: BMS温度4 + 气体传感器1~4 (original gauge widgets kept, addresses remapped)
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "BMS温度4", "气体传感器1", "气体传感器2", "气体传感器3", "气体传感器4" };
+            string[] vr = { "17", "56", "57", "58", "59" };
+            for (int i = 0; i < 5; i++)
+            {
+                int col = i / 3, row = i % 3;
+                double lx = (col == 0) ? 50 : 540;
+                double y = 436 + row * 38;
+                recs.Add(MakeText(lab[i], lx, y + 2, 150, 31.87, s++, id++));
+                recs.Add(MakeValue(lx + 160, y + 6, 72, 22, vr[i], s++));
+            }
+            res = InsertPage(res, 0xD4ED99, 0xD58277, recs, ref delta);
+        }
+        // 003
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "设备状态", "1级故障", "2级故障", "充电过快", "充电过慢", "预留" };
+            string[] lr = { "18", "19", "20", "79", "80", "21" };
+            for (int i = 0; i < 6; i++)
+            {
+                double y = 150 + i * 66;
+                recs.Add(MakeText(lab[i], 90, y + 8, 140, 31.87, s++, id++));
+                recs.Add(MakeLamp(240, y, lr[i], s++, id++));
+            }
+            string[] lab2 = { "1级故障代码", "2级故障代码", "电池输出断路位码", "过温序号位码" };
+            string[] vr = { "19", "20", "77", "78" };
+            for (int i = 0; i < 4; i++)
+            {
+                double y = 160 + i * 78;
+                recs.Add(MakeText(lab2[i], 560, y + 4, 175, 31.87, s++, id++));
+                recs.Add(MakeValue(750, y + 6, 72, 22, vr[i], s++));
+            }
+            res = InsertPage(res, 0xD58277, 0xD58C37, recs, ref delta);
+        }
+        // 004
+        res = RemoveTable004(res);
+        delta = res.Length - D.Length;
+        // 006 wider spacing
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "读取温度1", "读取温度2", "读取温度3", "读取温度4", "BMS温度1", "BMS温度2", "BMS温度3", "BMS温度4",
+                             "电池总电压", "电池总电流", "气体传感器1", "气体传感器2", "气体传感器3", "气体传感器4", "设备状态", "1级故障代码" };
+            string[] vr = { "10", "11", "12", "13", "14", "15", "16", "17", "22", "39", "56", "57", "58", "59", "18", "19" };
+            for (int i = 0; i < 16; i++)
+            {
+                int col = i / 8, row = i % 8;
+                double lx = (col == 0) ? 45 : 540;
+                double y = 98 + row * 60;
+                recs.Add(MakeText(lab[i], lx, y + 4, 170, 31.87, s++, id++));
+                recs.Add(MakeValue(lx + 185, y + 6, 72, 22, vr[i], s++));
+            }
+            res = InsertPage(res, 0xD5ADD5, 0xD5B79D, recs, ref delta);
+        }
+        // 007 title + ranges
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            recs.Add(MakeText("实时趋势曲线", 40, 108, 240, 31.87, s++, id++));
+            string[] rl = { "总电压量程 0~1000V", "总电流量程 -1000~1000A", "BMS温度1量程 -40~150℃", "BMS温度2量程 -40~150℃" };
+            for (int i = 0; i < 4; i++)
+            {
+                recs.Add(MakeText(rl[i], 30 + i * 240, 520, 230, 31.87, s++, id++));
+            }
+            res = InsertPage(res, 0xD5B79D, 0xD5DDAF, recs, ref delta);
+        }
+        // 014 gateway overview top-left
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "电池总电压", "电池总电流", "设备状态", "BMS温度1", "BMS温度2", "BMS温度3", "BMS温度4", "1级故障代码", "2级故障代码" };
+            string[] vr = { "22", "39", "18", "14", "15", "16", "17", "19", "20" };
+            for (int i = 0; i < 9; i++)
+            {
+                int col = i % 3, row = i / 3;
+                double lx = 30 + col * 205;
+                double y = 96 + row * 44;
+                recs.Add(MakeText(lab[i], lx, y + 2, 118, 31.87, s++, id++));
+                recs.Add(MakeValue(lx + 124, y + 6, 72, 22, vr[i], s++));
+            }
+            res = InsertPageEnd(res, 0xD5DDAF, 0xD6D275, recs, ref delta);
+        }
+        return res;
+    }
+
+    static byte[] AddPage16v2(byte[] res)
+    {
+        int delta = res.Length - D.Length;
+        var recs = new List<List<byte>>(); int s = 1, id = 1;
+        string[][] cols = new string[][] {
+            new string[] { "总电压:22", "总电流:39", "单体1:23", "单体2:24", "单体3:25", "单体4:26" },
+            new string[] { "单体5:27", "单体6:28", "单体7:29", "单体8:30", "单体9:31", "单体10:32" },
+            new string[] { "单体11:33", "单体12:34", "单体13:35", "单体14:36", "单体15:37", "单体16:38" },
+            new string[] { "气体1:56", "气体2:57", "气体3:58", "气体4:59" }
+        };
+        double[] cx = { 30, 275, 520, 765 };
+        for (int c = 0; c < 4; c++)
+        {
+            for (int r = 0; r < cols[c].Length; r++)
+            {
+                string[] p = cols[c][r].Split(':');
+                double y = 160 + r * 62;
+                recs.Add(MakeText(p[0], cx[c], y + 2, 68, 31.87, s++, id++));
+                recs.Add(MakeValue(cx[c] + 72, y + 7, 72, 22, p[1], s++));
+            }
+        }
+        res = InsertPage(res, 0xDE4A04, 0xDE52F4, recs, ref delta);
+        return res;
+    }
+
     static double GetDbl(byte[] b, int off)
     {
         ulong u = 0;
@@ -672,7 +913,7 @@ class Build
             File.WriteAllBytes(dst, ms.ToArray());
             Console.WriteLine("final written " + dst + " size=" + ms.Length + " nobj=" + nobj + " seqEnd=" + (seq - 1));
         }
-        else if (mode == "gw" || mode == "gw2" || mode == "gw3" || mode == "gw4" || mode == "gw5" || mode == "gw6" || mode == "gw7")
+        else if (mode == "gw" || mode == "gw2" || mode == "gw3" || mode == "gw4" || mode == "gw5" || mode == "gw6" || mode == "gw7" || mode == "gw8" || mode == "gw9")
         {
             var recs = new List<List<byte>>();
             int seq = 1;
@@ -738,6 +979,8 @@ class Build
             if (mode == "gw3") { res = AddPages(res); res = AddCells(res, D); res = AddPage16(res); }
             if (mode == "gw4" || mode == "gw5" || mode == "gw6") { res = AddPages(res); res = AddCells(res, D); res = RebindTrend(res); res = AddPage16(res); }
             if (mode == "gw7") { res = RebuildPages(res); res = AddCells(res, D); res = RebindTrend(res); res = Rebuild016(res); }
+            if (mode == "gw8") { try { res = AddPages8(res); res = AddCells(res, D); res = RebindTrend(res); res = AddPage16(res); } catch (Exception ex) { Console.WriteLine("GW8 ERR: " + ex.Message); Console.Out.Flush(); return; } }
+            if (mode == "gw9") { try { res = AddPages9(res); res = AddCells(res, D); res = RebindTrend(res); res = AddPage16v2(res); } catch (Exception ex) { Console.WriteLine("GW9 ERR: " + ex.Message); Console.Out.Flush(); return; } }
             File.WriteAllBytes(dst, res);
             Console.WriteLine("gw written " + dst + " size=" + res.Length + " nobj=" + nobj + " seqEnd=" + (seq - 1));
         }
