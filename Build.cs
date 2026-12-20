@@ -484,6 +484,138 @@ class Build
         return ms.ToArray();
     }
 
+    // Replace a page's whole record list (remove all original controls, keep page header / background card) with new records.
+    static byte[] ClearPage(byte[] res, int baseCntPos, int baseEndPos, string tag, List<List<byte>> recs, ref int delta)
+    {
+        int cntPos = baseCntPos + delta;
+        int endPos = baseEndPos + delta;
+        int oldCnt = (res[cntPos] << 24) | (res[cntPos + 1] << 16) | (res[cntPos + 2] << 8) | res[cntPos + 3];
+        bool ok = res[cntPos + 4] == 1 && res[cntPos + 5] == 0 && res[cntPos + 6] == 0 && res[cntPos + 7] == 0;
+        Console.WriteLine("ClearPage " + tag + " cntPos=0x" + cntPos.ToString("X") + " endPos=0x" + endPos.ToString("X") + " oldCnt=" + oldCnt + " newRecs=" + recs.Count + " ok=" + ok);
+        if (!ok) throw new Exception("ClearPage check failed on " + tag);
+        var ms = new MemoryStream();
+        ms.Write(res, 0, cntPos);
+        int total = recs.Count;
+        ms.WriteByte((byte)(total >> 24)); ms.WriteByte((byte)(total >> 16)); ms.WriteByte((byte)(total >> 8)); ms.WriteByte((byte)total);
+        for (int i = 0; i < recs.Count; i++)
+        {
+            var arr = recs[i].ToArray();
+            if (i == 0) ms.Write(arr, 9, arr.Length - 9); else ms.Write(arr, 0, arr.Length);
+        }
+        ms.Write(res, endPos, res.Length - endPos);
+        byte[] outb = ms.ToArray();
+        delta += outb.Length - res.Length;
+        return outb;
+    }
+
+    // gw7: clear & rebuild 002/003/004/006/016 in one unified style; 007 kept (trend pens rebound later); 015 cells added later; 014 untouched.
+    static byte[] RebuildPages(byte[] res)
+    {
+        int delta = res.Length - D.Length;
+        // ---- 002 仪表可视化 ----
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "电池总电压", "电池总电流", "BMS温度1", "BMS温度2", "BMS温度3", "BMS温度4" };
+            string[] vr = { "22", "39", "14", "15", "16", "17" };
+            for (int i = 0; i < 6; i++)
+            {
+                int col = i / 3, row = i % 3;
+                double lx = (col == 0) ? 170 : 560;
+                double y = 170 + row * 92;
+                recs.Add(MakeText(lab[i], lx, y + 2, 160, 31.87, s++, id++));
+                recs.Add(MakeValue(lx + 175, y + 6, 72, 22, vr[i], s++));
+            }
+            res = ClearPage(res, 0xD4F04B, 0xD58277, "002", recs, ref delta);
+        }
+        // ---- 003 报警汇总 ----
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "设备状态", "1级故障", "2级故障", "充电过快", "充电过慢", "预留" };
+            string[] lr = { "18", "19", "20", "79", "80", "21" };
+            for (int i = 0; i < 6; i++)
+            {
+                double y = 150 + i * 66;
+                recs.Add(MakeText(lab[i], 90, y + 8, 140, 31.87, s++, id++));
+                recs.Add(MakeLamp(240, y, lr[i], s++, id++));
+            }
+            string[] lab2 = { "1级故障代码", "2级故障代码", "电池输出断路位码", "过温序号位码" };
+            string[] vr = { "19", "20", "77", "78" };
+            for (int i = 0; i < 4; i++)
+            {
+                double y = 160 + i * 78;
+                recs.Add(MakeText(lab2[i], 560, y + 4, 175, 31.87, s++, id++));
+                recs.Add(MakeValue(750, y + 6, 72, 22, vr[i], s++));
+            }
+            res = ClearPage(res, 0xD584B0, 0xD58C37, "003", recs, ref delta);
+        }
+        // ---- 004 历史故障 ----
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "设备状态", "1级故障", "2级故障", "充电过快", "充电过慢" };
+            string[] lr = { "18", "19", "20", "79", "80" };
+            for (int i = 0; i < 5; i++)
+            {
+                double y = 155 + i * 70;
+                recs.Add(MakeText(lab[i], 90, y + 8, 140, 31.87, s++, id++));
+                recs.Add(MakeLamp(240, y, lr[i], s++, id++));
+            }
+            string[] lab2 = { "1级故障代码", "2级故障代码", "电池输出断路位码", "过温序号位码" };
+            string[] vr = { "19", "20", "77", "78" };
+            for (int i = 0; i < 4; i++)
+            {
+                double y = 165 + i * 82;
+                recs.Add(MakeText(lab2[i], 560, y + 4, 175, 31.87, s++, id++));
+                recs.Add(MakeValue(750, y + 6, 72, 22, vr[i], s++));
+            }
+            res = ClearPage(res, 0xD58E74, 0xD5ADD5, "004", recs, ref delta);
+        }
+        // ---- 006 实时数据列表 ----
+        {
+            var recs = new List<List<byte>>(); int s = 1, id = 1;
+            string[] lab = { "读取温度1", "读取温度2", "读取温度3", "读取温度4", "BMS温度1", "BMS温度2", "BMS温度3", "BMS温度4",
+                             "电池总电压", "电池总电流", "气体传感器1", "气体传感器2", "气体传感器3", "气体传感器4", "设备状态", "1级故障代码" };
+            string[] vr = { "10", "11", "12", "13", "14", "15", "16", "17", "22", "39", "56", "57", "58", "59", "18", "19" };
+            for (int i = 0; i < 16; i++)
+            {
+                int col = i / 8, row = i % 8;
+                double lx = (col == 0) ? 60 : 530;
+                double y = 118 + row * 55;
+                recs.Add(MakeText(lab[i], lx, y + 4, 170, 31.87, s++, id++));
+                recs.Add(MakeValue(lx + 180, y + 6, 72, 22, vr[i], s++));
+            }
+            res = ClearPage(res, 0xD5B016, 0xD5B79D, "006", recs, ref delta);
+        }
+        return res;
+    }
+
+    // 016 BMS 综合详情 rebuilt after 015 cells (offset ordering for delta accounting)
+    static byte[] Rebuild016(byte[] res)
+    {
+        int delta = res.Length - D.Length;
+        var recs = new List<List<byte>>(); int s = 1, id = 1;
+        recs.Add(MakeText("电池总电压", 50, 122, 120, 31.87, s++, id++));
+        recs.Add(MakeValue(180, 126, 72, 22, "22", s++));
+        recs.Add(MakeText("电池总电流", 380, 122, 120, 31.87, s++, id++));
+        recs.Add(MakeValue(510, 126, 72, 22, "39", s++));
+        for (int i = 0; i < 16; i++)
+        {
+            int col = i % 4, row = i / 4;
+            double lx = 40 + col * 240;
+            double y = 178 + row * 64;
+            recs.Add(MakeText("单体" + (i + 1), lx, y + 2, 66, 31.87, s++, id++));
+            recs.Add(MakeValue(lx + 70, y + 7, 72, 22, (23 + i).ToString(), s++));
+        }
+        for (int i = 0; i < 4; i++)
+        {
+            double lx = 40 + i * 240;
+            double y = 446;
+            recs.Add(MakeText("气体" + (i + 1), lx, y + 2, 66, 31.87, s++, id++));
+            recs.Add(MakeValue(lx + 70, y + 7, 72, 22, (56 + i).ToString(), s++));
+        }
+        res = ClearPage(res, 0xDE4B6D, 0xDE52F4, "016", recs, ref delta);
+        return res;
+    }
+
     static void Main(string[] a)
     {
         D = File.ReadAllBytes(a[0]);
@@ -540,7 +672,7 @@ class Build
             File.WriteAllBytes(dst, ms.ToArray());
             Console.WriteLine("final written " + dst + " size=" + ms.Length + " nobj=" + nobj + " seqEnd=" + (seq - 1));
         }
-        else if (mode == "gw" || mode == "gw2" || mode == "gw3" || mode == "gw4" || mode == "gw5" || mode == "gw6")
+        else if (mode == "gw" || mode == "gw2" || mode == "gw3" || mode == "gw4" || mode == "gw5" || mode == "gw6" || mode == "gw7")
         {
             var recs = new List<List<byte>>();
             int seq = 1;
@@ -605,6 +737,7 @@ class Build
             if (mode == "gw2") res = AddCells(res, D);
             if (mode == "gw3") { res = AddPages(res); res = AddCells(res, D); res = AddPage16(res); }
             if (mode == "gw4" || mode == "gw5" || mode == "gw6") { res = AddPages(res); res = AddCells(res, D); res = RebindTrend(res); res = AddPage16(res); }
+            if (mode == "gw7") { res = RebuildPages(res); res = AddCells(res, D); res = RebindTrend(res); res = Rebuild016(res); }
             File.WriteAllBytes(dst, res);
             Console.WriteLine("gw written " + dst + " size=" + res.Length + " nobj=" + nobj + " seqEnd=" + (seq - 1));
         }
